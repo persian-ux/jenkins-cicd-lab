@@ -6,6 +6,7 @@ pipeline {
         IMAGE_NAME = 'jenkins-cicd-app'
         DOCKERHUB_REPO = 'rizwan70147250/jenkins-cicd-app'
         STAGING_HOST = '172.31.47.163'
+        PRODUCTION_HOST = '172.31.43.239'
     }
 
     stages {
@@ -113,11 +114,53 @@ pipeline {
                 '''
             }
         }
+
+        stage('Approve and Deploy to Production') {
+            steps {
+                timeout(time: 10, unit: 'MINUTES') {
+                    input(
+                        message: "Deploy ${DOCKERHUB_REPO}:${IMAGE_TAG} to PRODUCTION?",
+                        ok: 'Deploy to Production'
+                    )
+                }
+
+                sh '''
+                    set -e
+
+                    echo "Deploying ${DOCKERHUB_REPO}:${IMAGE_TAG} to production"
+
+                    ssh ubuntu@${PRODUCTION_HOST} \
+                        "sudo docker pull ${DOCKERHUB_REPO}:${IMAGE_TAG}"
+
+                    ssh ubuntu@${PRODUCTION_HOST} \
+                        "sudo docker rm -f jenkins-cicd-app || true"
+
+                    ssh ubuntu@${PRODUCTION_HOST} \
+                        "sudo docker run -d \
+                        --restart unless-stopped \
+                        --name jenkins-cicd-app \
+                        -p 5000:5000 \
+                        -e APP_ENV=production \
+                        -e APP_VERSION=${IMAGE_TAG} \
+                        ${DOCKERHUB_REPO}:${IMAGE_TAG}"
+
+                    echo "Checking production application health..."
+
+                    printf '%s\n' \
+                        'import urllib.request' \
+                        'print(urllib.request.urlopen("http://localhost:5000/health").read().decode())' \
+                        | ssh ubuntu@${PRODUCTION_HOST} \
+                            "sudo docker exec -i jenkins-cicd-app python -"
+
+                    echo "Production deployment successful!"
+                '''
+            }
+        }
     }
 
     post {
         success {
-            echo 'CI/CD pipeline and staging deployment completed successfully!'
+            echo 'Complete CI/CD pipeline: staging and production deployment successful!'
         }
 
         failure {
