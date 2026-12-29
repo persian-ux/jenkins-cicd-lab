@@ -5,6 +5,7 @@ pipeline {
     environment {
         IMAGE_NAME = 'jenkins-cicd-app'
         DOCKERHUB_REPO = 'rizwan70147250/jenkins-cicd-app'
+        STAGING_HOST = '172.31.47.163'
     }
 
     stages {
@@ -56,7 +57,6 @@ pipeline {
                     sh '''
                         set +x
                         set -e
-
                         trap 'docker logout >/dev/null 2>&1 || true' EXIT
 
                         docker tag \
@@ -73,11 +73,43 @@ pipeline {
                 }
             }
         }
+
+        stage('Deploy to Staging') {
+            steps {
+                sh '''
+                    set -e
+
+                    echo "Deploying ${DOCKERHUB_REPO}:${IMAGE_TAG} to staging"
+
+                    ssh ubuntu@${STAGING_HOST} \
+                        "sudo docker pull ${DOCKERHUB_REPO}:${IMAGE_TAG}"
+
+                    ssh ubuntu@${STAGING_HOST} \
+                        "sudo docker rm -f jenkins-cicd-app || true"
+
+                    ssh ubuntu@${STAGING_HOST} \
+                        "sudo docker run -d \
+                        --restart unless-stopped \
+                        --name jenkins-cicd-app \
+                        -p 5000:5000 \
+                        -e APP_ENV=staging \
+                        -e APP_VERSION=${IMAGE_TAG} \
+                        ${DOCKERHUB_REPO}:${IMAGE_TAG}"
+
+                    echo "Checking staging application health..."
+
+                    ssh ubuntu@${STAGING_HOST} \
+                        "sudo docker exec jenkins-cicd-app python -c 'import urllib.request; print(urllib.request.urlopen(\"http://localhost:5000/health\").read().decode())'"
+
+                    echo "Staging deployment successful!"
+                '''
+            }
+        }
     }
 
     post {
         success {
-            echo 'CI pipeline and Docker Hub publishing completed successfully!'
+            echo 'CI/CD pipeline and staging deployment completed successfully!'
         }
 
         failure {
