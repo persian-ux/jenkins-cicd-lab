@@ -9,6 +9,7 @@ pipeline {
     }
 
     stages {
+
         stage('Checkout') {
             steps {
                 checkout scm
@@ -27,7 +28,8 @@ pipeline {
         stage('Run Tests') {
             steps {
                 sh '''
-                    set -o pipefail
+                    set -e
+
                     tar -C app -cf - . | docker run --rm -i \
                         -w /app python:3.12-slim \
                         sh -c "tar -xf - && pip install --no-cache-dir -r requirements.txt && pytest -v"
@@ -38,6 +40,8 @@ pipeline {
         stage('Build Docker Image') {
             steps {
                 sh '''
+                    set -e
+
                     docker build \
                         -t ${IMAGE_NAME}:${IMAGE_TAG} \
                         -f app/Dockerfile app
@@ -57,6 +61,7 @@ pipeline {
                     sh '''
                         set +x
                         set -e
+
                         trap 'docker logout >/dev/null 2>&1 || true' EXIT
 
                         docker tag \
@@ -98,8 +103,11 @@ pipeline {
 
                     echo "Checking staging application health..."
 
-                    ssh ubuntu@${STAGING_HOST} \
-                        "sudo docker exec jenkins-cicd-app python -c 'import urllib.request; print(urllib.request.urlopen(\"http://localhost:5000/health\").read().decode())'"
+                    printf '%s\n' \
+                        'import urllib.request' \
+                        'print(urllib.request.urlopen("http://localhost:5000/health").read().decode())' \
+                        | ssh ubuntu@${STAGING_HOST} \
+                            "sudo docker exec -i jenkins-cicd-app python -"
 
                     echo "Staging deployment successful!"
                 '''
